@@ -1,0 +1,2 @@
+fdm-failure-detector c22c95f51a1ee32aeed23c4b7864c9c071ae46fc
+camera-ctrl 89f0be1cfbd4b39a7c992b03d0854095756f3545

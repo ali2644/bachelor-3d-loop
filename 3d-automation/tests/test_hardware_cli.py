@@ -173,6 +173,28 @@ class HardwareCliTest(unittest.TestCase):
     def arguments(self, config_path: Path, *options: str):
         return parse_arguments([str(config_path), *options])
 
+    def test_max_runs_one_executes_all_repetitions(self):
+        config_path, output_directory = self.config_path("repetitions")
+        payload = json.loads(config_path.read_text())
+        payload["repetitions_per_run"] = 3
+        config_path.write_text(json.dumps(payload))
+        run_hardware_command(
+            self.arguments(config_path, "--new", "--preflight-only"),
+            orchestrator_builder=CapturingBuilder(),
+        )
+        builder = CapturingBuilder()
+        result = run_hardware_command(
+            self.arguments(config_path, "--resume", "--confirm-hardware", "--max-runs", "1"),
+            orchestrator_builder=builder,
+        )
+        requests = builder.orchestrators[0].cycle_requests
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(len({request.gcode_path for request in requests}), 3)
+        self.assertTrue(all(request.print_parameters == requests[0].print_parameters for request in requests))
+        self.assertEqual(result["completed_in_this_call"], 1)
+        self.assertEqual(result["last_completed_result"]["repetitions_completed"], 3)
+        self.assertEqual(len(ExperimentStore.open(output_directory).load_run(1).repetitions), 3)
+
     def test_hardware_confirmation_is_required_before_any_state_write(
         self,
     ) -> None:

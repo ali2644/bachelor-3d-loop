@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Callable, ContextManager, Mapping, Protocol
+from printer.failure_monitor import FailureMonitor
 
 
 LOGGER = logging.getLogger(__name__)
@@ -43,6 +44,10 @@ class PrinterServiceProtocol(Protocol):
     def start_print_job(self) -> bool: ...
 
     def get_printer_state(self) -> str | None: ...
+
+    def get_current_job_id(self) -> int | None: ...
+
+    def cancel_print_job(self, expected_job_id: int) -> bool: ...
 
 
 
@@ -198,6 +203,7 @@ class PrintOrchestrator:
         cooling_time_seconds: float = 0,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        failure_monitor: FailureMonitor | None = None,
     ) -> None:
         if print_poll_interval_seconds < 0:
             raise ValueError("print_poll_interval_seconds must not be negative")
@@ -216,6 +222,7 @@ class PrintOrchestrator:
         self.quality_station = quality_station
         self.cycle_recorder = cycle_recorder
         self.camera_service = camera_service
+        self.failure_monitor = failure_monitor
 
         self.print_poll_interval_seconds = print_poll_interval_seconds
         self.print_start_timeout_seconds = print_start_timeout_seconds
@@ -243,6 +250,14 @@ class PrintOrchestrator:
             )
 
         self._wait_for_quality_station_health()
+
+        if include_printer and self.failure_monitor is not None:
+            try:
+                self.failure_monitor.health()
+            except Exception as error:
+                raise CycleExecutionError(
+                    CycleStage.PREFLIGHT, f"Failure detector not ready: {error}"
+                ) from error
 
         if (
             include_printer
@@ -366,6 +381,12 @@ class PrintOrchestrator:
                         "PrusaSlicer did not create a valid G-code file.",
                     )
 
+                if self.failure_monitor is not None:
+                    # Complete QS movements before starting a monitored print.
+                    # Otherwise those movements would leave the initial print unobserved.
+                    stage = CycleStage.ROBOT_HANDLING
+                    self._prepare_qs_before_print_wait(cycle_id)
+
                 stage = CycleStage.UPLOADING
                 LOGGER.info("Cycle %s: uploading G-code.", cycle_id)
                 if not self.printer_service.upload_gcode(
@@ -383,21 +404,8 @@ class PrintOrchestrator:
                     "the upload.",
                     cycle_id,
                 )
-                ##############################################################
-                with self.robot_service_factory() as robot_service:
-                    robot_service.initialize()
-                    robot_service.complete_part_handling_after_measurement()
-
-                    ###############################################################
-                    if self._last_cycle_had_penalty:
-                        LOGGER.info(
-                            "Cycle %s: had penalty running QS recovery procedure.",
-                            cycle_id,
-                        )
-                        robot_service.recover_after_final_push_collision()
-                        self._last_cycle_had_penalty = False # reset flag
-                    ###############################################################
-                ###############################################################
+                if self.failure_monitor is None:
+                    self._prepare_qs_before_print_wait(cycle_id)
 
                 stage = CycleStage.WAITING_FOR_PRINT
                 print_wait_started = self._monotonic()
@@ -457,7 +465,7 @@ class PrintOrchestrator:
                     )
 
                 else:
-                    robot_service.open_gripper()
+                    # robot_service.open_gripper()
                     stage = CycleStage.MEASURING
                     LOGGER.info(
                         "Cycle %s: part is under the probe; starting QS "
@@ -668,8 +676,9 @@ class PrintOrchestrator:
                     )
                     ################################################################
 
-                    #stage = CycleStage.ROBOT_HANDLING
-                    #robot_service.complete_part_handling_after_measurement()
+                    stage = CycleStage.ROBOT_HANDLING
+                    LOGGER.info("Cycle %s: removing measured part from quality station.", cycle_id)
+                    robot_service.complete_part_handling_after_measurement()
 
             finished_at = datetime.now(timezone.utc)
             result = CycleResult(
@@ -753,6 +762,19 @@ class PrintOrchestrator:
                 raise
             raise failure from error
 
+    def _prepare_qs_before_print_wait(self, cycle_id: str) -> None:
+        with self.robot_service_factory() as robot_service:
+            robot_service.initialize()
+            robot_service.complete_part_handling_after_measurement()
+
+            if self._last_cycle_had_penalty:
+                LOGGER.info(
+                    "Cycle %s: had penalty running QS recovery procedure.",
+                    cycle_id,
+                )
+                robot_service.recover_after_final_push_collision()
+                self._last_cycle_had_penalty = False # reset flag
+
     def wait_until_print_finished(self) -> tuple[str, ...]:
         """
         Wait for the newly started print to become active and then finish.
@@ -765,6 +787,10 @@ class PrintOrchestrator:
         finish_deadline = wait_started + self.print_timeout_seconds
 
         active_print_observed = False
+        monitored_job_id: int | None = None
+        consecutive_job_id_errors = 0
+        if self.failure_monitor is not None:
+            self.failure_monitor.reset()
         consecutive_status_errors = 0
         observed_states: list[str] = []
 
@@ -802,6 +828,29 @@ class PrintOrchestrator:
                     )
 
                 if normalized_state in self.ACTIVE_PRINT_STATES:
+                    if self.failure_monitor is not None:
+                        current_job_id = self.printer_service.get_current_job_id()
+                        if current_job_id is None:
+                            consecutive_job_id_errors += 1
+                            LOGGER.warning("Printer job ID unavailable (%s/%s); retrying before monitoring.",
+                                           consecutive_job_id_errors, self.max_consecutive_status_errors)
+                            self.failure_monitor.observe(None)
+                            if consecutive_job_id_errors >= self.max_consecutive_status_errors:
+                                raise CycleExecutionError(
+                                    CycleStage.WAITING_FOR_PRINT,
+                                    "Cannot identify monitored job after repeated attempts; inspect printer manually.",
+                                )
+                            self._sleep(min(self.print_poll_interval_seconds,
+                                            self.failure_monitor.policy.interval_seconds))
+                            continue
+                        consecutive_job_id_errors = 0
+                        if monitored_job_id is None:
+                            monitored_job_id = current_job_id
+                        elif current_job_id != monitored_job_id:
+                            raise CycleExecutionError(
+                                CycleStage.WAITING_FOR_PRINT,
+                                "Print job changed during monitoring; replacement job not cancelled.",
+                            )
                     active_print_observed = True
 
                 if normalized_state == "FINISHED":
@@ -818,6 +867,11 @@ class PrintOrchestrator:
                         f"Printer reported {normalized_state}.",
                     )
 
+            if self.failure_monitor is not None:
+                reason = self.failure_monitor.observe(state.upper() if state else None)
+                if reason is not None:
+                    self._abort_monitored_print(monitored_job_id, reason)
+
             if (
                 not active_print_observed
                 and self._monotonic() > start_deadline
@@ -828,11 +882,37 @@ class PrintOrchestrator:
                     "the start command.",
                 )
 
-            self._sleep(self.print_poll_interval_seconds)
+            interval = self.print_poll_interval_seconds
+            if self.failure_monitor is not None:
+                interval = min(interval, self.failure_monitor.policy.interval_seconds)
+                if state == "PRINTING" and self.failure_monitor.next_sample is not None:
+                    interval = min(interval, max(0, self.failure_monitor.next_sample - self._monotonic()))
+            self._sleep(interval)
 
         raise CycleExecutionError(
             CycleStage.WAITING_FOR_PRINT,
             "Maximum print duration exceeded.",
+        )
+
+    def _abort_monitored_print(self, job_id: int | None, reason: str) -> None:
+        """Always end this cycle; never proceed to robot handling after an alarm."""
+        if job_id is None or not self.printer_service.cancel_print_job(job_id):
+            raise CycleExecutionError(
+                CycleStage.WAITING_FOR_PRINT,
+                f"{reason}; cancellation unconfirmed. Inspect printer manually.",
+            )
+        # DELETE acknowledges a request. Confirm a terminal state separately.
+        for _ in range(10):
+            state = self.printer_service.get_printer_state()
+            if state in {"STOPPED", "IDLE", "FINISHED"}:
+                raise CycleExecutionError(
+                    CycleStage.WAITING_FOR_PRINT,
+                    f"{reason}; job {job_id} stopped (state={state}).",
+                )
+            self._sleep(1.0)
+        raise CycleExecutionError(
+            CycleStage.WAITING_FOR_PRINT,
+            f"{reason}; cancellation accepted but stop not confirmed. Inspect printer manually.",
         )
 
     @staticmethod

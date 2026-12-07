@@ -1,0 +1,23 @@
+[
+  {
+    "request_id": "45fc936de62340bc9a6aba1fab7fe1b3",
+    "score": 0.0,
+    "capture_seconds": 1.545560261234641,
+    "inference_seconds": 1.6458059926517308,
+    "total_seconds": 3.191366253886372
+  },
+  {
+    "request_id": "0e1878a38bd848b28062938fd0ecc364",
+    "score": 0.0,
+    "capture_seconds": 1.4412314100190997,
+    "inference_seconds": 0.2910052351653576,
+    "total_seconds": 1.7322366451844573
+  },
+  {
+    "request_id": "ca021420d589425bb476294d55a1cbcf",
+    "score": 0.0,
+    "capture_seconds": 1.4358681133016944,
+    "inference_seconds": 0.29176214803010225,
+    "total_seconds": 1.7276302613317966
+  }
+]

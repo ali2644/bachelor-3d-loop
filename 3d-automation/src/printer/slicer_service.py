@@ -20,10 +20,25 @@ class SlicerService:
         self.timeout_seconds = timeout_seconds
 
     def is_available(self) -> bool:
-        return (
+        available = (
             self.slicer_path.is_file()
             and os.access(self.slicer_path, os.X_OK)
         )
+        if not available:
+            LOGGER.error("PrusaSlicer is missing or not executable: %s", self.slicer_path)
+        return available
+
+    @staticmethod
+    def subprocess_environment() -> dict[str, str]:
+        """Keep VS Code's Snap libraries out of the standalone slicer."""
+        environment = os.environ.copy()
+        for name in (
+            "LD_LIBRARY_PATH", "LD_PRELOAD", "GTK_PATH", "GTK_EXE_PREFIX",
+            "GIO_MODULE_DIR", "GDK_PIXBUF_MODULE_FILE",
+        ):
+            if "/snap/" in environment.get(name, ""):
+                environment.pop(name)
+        return environment
 
     def send_stl_to_slicer(
         self,
@@ -72,6 +87,7 @@ class SlicerService:
                 text=True,
                 check=False,
                 timeout=self.timeout_seconds,
+                env=self.subprocess_environment(),
             )
         except (OSError, subprocess.TimeoutExpired):
             LOGGER.exception("PrusaSlicer could not be executed.")

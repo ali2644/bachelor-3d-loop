@@ -182,13 +182,13 @@ create_virtual_environment() {
     local venv_python="$VENV_DIR/bin/python"
     "$venv_python" -m pip install --upgrade pip
     if [[ "$ROLE" == "pi" ]]; then
-        "$venv_python" -m pip install \
-            'fastapi>=0.115,<1' \
-            'pyserial>=3.5,<4' \
-            'uvicorn>=0.34,<1'
+        "$venv_python" -m pip install -r "$APP_DIR/requirements-pi.txt"
     else
         "$venv_python" -m pip install -r "$APP_DIR/requirements.txt"
         "$venv_python" -m pip install numpy scipy scikit-learn
+        if [[ "$ROLE" == "all" ]]; then
+            "$venv_python" -m pip install -r "$APP_DIR/requirements-pi.txt"
+        fi
     fi
 }
 

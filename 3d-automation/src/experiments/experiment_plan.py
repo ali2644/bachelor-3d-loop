@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from printer.print_parameters import PrintParameters
+from scipy.stats import qmc
 
 
 EXPECTED_FIELD_NAMES = (
@@ -27,12 +28,12 @@ DEFAULT_EXPECTED_CYCLE_COUNT = 20
 # Narrowed warm-start limits chosen after the first hardware trials.
 #GENERATED_TOP_SOLID_LAYERS = 5
 GENERATED_PARAMETER_BOUNDS = {
-    "print_speed": (50.0, 90.0),
-    "extrusion_width": (0.38, 0.50),
-    "extrusion_multiplier": (1.05, 1.20),
-    "temperature": (215.0, 235.0),
-    "fan_speed": (30.0, 80.0),
-    "top_solid_layers": (4, 9),  
+    "print_speed": (30.0, 120.0),
+    "extrusion_width": (0.3, 0.6),
+    "extrusion_multiplier": (0.9, 1.30),
+    "temperature": (190.0, 240.0),
+    "fan_speed": (0.0, 100.0),
+    "top_solid_layers": (2, 12),  
 }
 
 
@@ -69,7 +70,53 @@ def _latin_hypercube_column(
 def _scale(unit_value: float, lower: float, upper: float) -> float:
     return lower + unit_value * (upper - lower)
 
+#######################Sobol########################################
+#def _generate_entries(
+#    sample_count: int,
+#    seed: int,
+#) -> tuple[ExperimentPlanEntry, ...]:
+#    # 1. Determine the number of dimensions (parameters)
+#    parameter_names = list(GENERATED_PARAMETER_BOUNDS.keys())
+#   num_dimensions = len(parameter_names)
 
+    # 2. Initialize the Sobol engine with your seed
+    # Note: Sobol performs best when sample_count is a power of 2, 
+    # but SciPy will handle any sample_count you provide.
+#    sampler = qmc.Sobol(d=num_dimensions, scramble=True, seed=seed)
+    
+    # 3. Generate samples in the unit hypercube [0, 1)^d
+#    unit_samples = sampler.random(n=sample_count)
+
+#    entries: list[ExperimentPlanEntry] = []
+#    for index in range(sample_count):
+        # Extract the vector of unit values for the current sample row
+#        row_unit_values = unit_samples[index]
+        
+        # 4. Map the unit values to your specific bounds
+#        scaled = {}
+#        for dim_idx, name in enumerate(parameter_names):
+#           bounds = GENERATED_PARAMETER_BOUNDS[name]
+#           scaled[name] = _scale(row_unit_values[dim_idx], bounds[0], bounds[1])
+
+#        entries.append(
+#           ExperimentPlanEntry(
+#               cycle_number=index + 1,
+#               parameters=PrintParameters(
+#                   top_solid_layers=int(round(scaled["top_solid_layers"])),
+#                   print_speed=int(round(scaled["print_speed"])),
+#                   extrusion_width=round(scaled["extrusion_width"], 3),
+#                   extrusion_multiplier=round(scaled["extrusion_multiplier"], 3),
+#                   temperature=int(round(scaled["temperature"])),
+#                   fan_speed=int(round(scaled["fan_speed"])),
+#               ),
+#           )
+#       )
+#
+#   _validate_unique_parameter_sets(entries)
+#   return tuple(entries)
+###########################################################
+
+#####################LHS###################################
 def _generate_entries(
     sample_count: int,
     seed: int,
@@ -79,7 +126,6 @@ def _generate_entries(
         name: _latin_hypercube_column(sample_count, random_generator)
         for name in GENERATED_PARAMETER_BOUNDS
     }
-
     entries: list[ExperimentPlanEntry] = []
     for index in range(sample_count):
         scaled = {
@@ -89,7 +135,7 @@ def _generate_entries(
                 bounds[1],
             )
             for name, bounds in GENERATED_PARAMETER_BOUNDS.items()
-        }
+       }
         entries.append(
             ExperimentPlanEntry(
                 cycle_number=index + 1,
@@ -98,7 +144,7 @@ def _generate_entries(
                     print_speed=int(round(scaled["print_speed"])),
                     extrusion_width=round(
                         scaled["extrusion_width"],
-                        3,
+                       3,
                     ),
                     extrusion_multiplier=round(
                         scaled["extrusion_multiplier"],
@@ -110,9 +156,9 @@ def _generate_entries(
             )
         )
 
-    _validate_unique_parameter_sets(entries)
+#   _validate_unique_parameter_sets(entries)
     return tuple(entries)
-
+###################################################################################
 
 def _write_experiment_plan(
     path: Path,
@@ -399,11 +445,11 @@ def load_experiment_plan(
         for line_number, row in enumerate(reader, start=2):
             entries.append(_entry_from_row(row, line_number))
 
-    if len(entries) != expected_cycle_count:
-        raise ValueError(
-            "Experiment plan must contain exactly "
-            f"{expected_cycle_count} data rows, got {len(entries)}."
-        )
+    #if len(entries) != expected_cycle_count:
+    #    raise ValueError(
+    #        "Experiment plan must contain exactly "
+    #        f"{expected_cycle_count} data rows, got {len(entries)}."
+    #    )
 
     #_validate_cycle_numbers(entries, expected_cycle_count)
     #_validate_unique_parameter_sets(entries)

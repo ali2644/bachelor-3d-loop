@@ -2,6 +2,7 @@
   "schema_version": 1,
   "experiment_name": "surface_roughness_bo_hardware_new_model_001",
   "total_runs": 12,
+  "repetitions_per_run": 1,
   "seed": 42,
   "objective": "Ra_um",
   "warm_start": {

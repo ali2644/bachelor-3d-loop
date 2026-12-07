@@ -174,3 +174,47 @@ Noch nicht unterstützt:
 | Nutzen | Logik, Resume, Strategie testen | reale Versuchsführung |
 
 Weiter: [09 – Fehlerbehandlung](09_fehlerbehandlung.md)
+
+## Wiederholungen pro Parametersatz
+
+In der verwendeten `config/optimizer_config*.json` lässt sich die Anzahl
+vollständiger Druck- und Messzyklen je Parametersatz festlegen:
+
+```json
+"total_runs": 20,
+"repetitions_per_run": 3,
+"objective": "Ra_um"
+```
+
+Damit werden 20 Parametersätze mit jeweils drei aufeinanderfolgenden erfolgreichen
+Drucken untersucht, insgesamt 60 erfolgreiche Druckzyklen. Wiederholungen nach
+Fehlern können zusätzliche Druckversuche verursachen. Ohne Angabe gilt
+`repetitions_per_run: 1`; die mitgelieferten Konfigurationen verwenden diesen Wert.
+Nur positive ganze Zahlen sind erlaubt. Die Einstellung gilt auch für Warmstart
+und Simulation. Historische Beobachtungen werden nicht erneut gedruckt.
+
+Die Optimierung erhält genau eine Beobachtung pro Parametersatz: das arithmetische
+Mittel von Ra, Rz und Druckzeit. Der konfigurierte Zielausdruck wird anschließend
+auf diese Mittelwerte angewendet. Beispielsweise ergibt `Ra_um ** 2` das Quadrat
+des mittleren Ra. Fehlt ein optionaler Messwert bei einer Wiederholung, bleibt
+auch dessen aggregierter Wert leer.
+
+Die einzelnen erfolgreichen Messungen inklusive Zyklus-ID, Zeitpunkt und
+Versuchsnummer stehen im Feld `repetitions` der jeweiligen Datei unter `runs/`.
+Die Ergebnis-CSV enthält die Mittelwerte und die Wiederholungsanzahlen. `cycle_id`
+im aggregierten Ergebnis bezeichnet den letzten erfolgreichen Zyklus.
+Versuchsnummern steigen auch bei erfolgreichen Wiederholungen, sodass erzeugte
+Profile und G-Code-Dateien unterschiedliche Namen erhalten.
+
+`hardware_cli --max-runs 1` führt einen Parametersatz mit allen konfigurierten
+Wiederholungen aus. Vor jeder neuen Wiederholung wird der Preflight geprüft.
+Bei einem Neustart bleiben erfolgreiche Messungen erhalten; nach der bestehenden
+Fehlerbehandlung werden nur die fehlenden Wiederholungen ausgeführt. Das Limit
+vergleichbarer Fehler gilt je Wiederholung. Wird es ausgeschöpft, erhält der
+**gesamte Parametersatz** gemäß Fehlerkonfiguration einen Strafwert oder wird
+ignoriert. Ein unvollständiger Mittelwert wird nicht als Messung weitergegeben.
+
+Die Wiederholungszahl gehört zum unveränderlichen Konfigurations-Snapshot eines
+Experiments. Für eine andere Anzahl ein neues Experiment mit neuem
+Ausgabeverzeichnis anlegen. Bestehende Experimente ohne diese Einstellung bleiben
+mit einer Wiederholung fortsetzbar.

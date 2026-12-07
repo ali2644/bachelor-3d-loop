@@ -4,6 +4,8 @@ import argparse
 import json
 import logging
 import os
+import shutil
+import time
 from push import send_push_notification
 from functools import partial
 from pathlib import Path
@@ -133,6 +135,12 @@ def parse_arguments(
             "its CSV schema is compatible."
         ),
     )
+    parser.add_argument("--repeat", type=experiment_cycle_count, default=1,
+                        help="Number of full cycles with the same parameters.")
+    parser.add_argument("--start-print-number", type=experiment_cycle_count, default=1,
+                        help="First archive/print number when continuing a series.")
+    parser.add_argument("--failure-images-archive-dir", type=Path,
+                        help="New directory for persistent failure images, numbered by print.")
     parser.add_argument(
         "--experiment-plan",
         type=Path,
@@ -220,7 +228,11 @@ def parse_arguments(
             "Defaults to max_fan_speed from the base profile."
         ),
     )
-    return parser.parse_args(arguments)
+    parsed = parser.parse_args(arguments)
+    if parsed.mode != "full" and (parsed.repeat != 1 or parsed.failure_images_archive_dir
+                                  or parsed.start_print_number != 1):
+        parser.error("--repeat and --failure-images-archive-dir require --mode full")
+    return parsed
 
 
 def required_environment(name: str) -> str:
@@ -241,6 +253,7 @@ def build_orchestrator(
     from camera.camera_client import CameraClient
     from results.csv_cycle_recorder import CsvCycleRecorder
     from robot.robot_service import RobotService
+    from printer.failure_monitor import FailureDetectorClient, FailureMonitor, FailurePolicy
 
     printer_ip = os.getenv("PRINTER_IP", "10.8.170.57")
     robot_ip = os.getenv("ROBOT_IP", "10.8.170.41")
@@ -248,6 +261,25 @@ def build_orchestrator(
     qs_base_url = required_environment("QS_BASE_URL")
     # The QS and camera APIs normally run on the same Raspberry Pi.
     camera_base_url = os.getenv("CAMERA_BASE_URL", qs_base_url)
+    failure_monitor = None
+    failure_enabled = os.getenv("FAILURE_MONITOR_ENABLED", "0").lower()
+    if failure_enabled not in {"0", "1", "false", "true"}:
+        raise ValueError("FAILURE_MONITOR_ENABLED must be 0, 1, false or true")
+    if failure_enabled in {"1", "true"}:
+        failure_monitor = FailureMonitor(
+            FailureDetectorClient(
+                os.getenv("FAILURE_BASE_URL", qs_base_url),
+                timeout_seconds=float(os.getenv("FAILURE_TIMEOUT_SECONDS", "60")),
+            ),
+            FailurePolicy(
+                threshold=float(os.getenv("FAILURE_THRESHOLD", "0.8")),
+                consecutive_frames=int(os.getenv("FAILURE_CONSECUTIVE_FRAMES", "3")),
+                interval_seconds=float(os.getenv("FAILURE_INTERVAL_SECONDS", "5")),
+                start_delay_seconds=float(os.getenv("FAILURE_START_DELAY_SECONDS", "30")),
+                max_errors=int(os.getenv("FAILURE_MAX_ERRORS", "3")),
+            ),
+            monotonic=time.monotonic,
+        )
 
     slicer_path = Path(
         os.getenv(
@@ -263,6 +295,7 @@ def build_orchestrator(
     printer_service = PrusaLinkService(
         printer_ip,
         api_key,
+        request_timeout_seconds=float(os.getenv("PRUSALINK_REQUEST_TIMEOUT_SECONDS", "10")),
         remote_gcode_path=os.getenv(
             "REMOTE_GCODE_PATH",
             "FOLDER/demo.gcode",
@@ -292,6 +325,7 @@ def build_orchestrator(
         quality_station,
         cycle_recorder,
         camera_service,
+        failure_monitor=failure_monitor,
         print_poll_interval_seconds=float(
             os.getenv("PRINT_POLL_SECONDS", "15")
         ),
@@ -436,6 +470,68 @@ def run_experiment(
     )
 
 
+def archive_failure_images(source: Path, destination: Path) -> int:
+    """Copy snapshots without overwriting any previously archived file."""
+    destination.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for snapshot in sorted(source.glob("failure_*.jpg")):
+        target = destination / snapshot.name
+        if target.exists():
+            if target.read_bytes() != snapshot.read_bytes():
+                raise RuntimeError(f"Archive collision: {target}")
+        else:
+            with snapshot.open("rb") as incoming, target.open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+        count += 1
+    LOGGER.info("Archived %s failure images in %s", count, destination)
+    return count
+
+
+def run_full_series(arguments: argparse.Namespace) -> tuple[CycleResult, ...]:
+    results_csv = arguments.results_csv.resolve()
+    if results_csv.exists():
+        raise ValueError(f"Use a new results CSV for a new series: {results_csv}")
+    archive = (arguments.failure_images_archive_dir or
+               results_csv.with_name(f"{results_csv.stem}_failure_images")).resolve()
+    # Reserving the whole directory prevents reuse of existing numbered prints.
+    archive.mkdir(parents=True, exist_ok=arguments.start_print_number > 1)
+    print_numbers = range(arguments.start_print_number,
+                          arguments.start_print_number + arguments.repeat)
+    for number in print_numbers:
+        if (archive / str(number)).exists():
+            raise ValueError(f"Print archive already exists: {archive / str(number)}")
+    temporary_images = PROJECT_DIR / "data/tmp_failure_images"
+    if any(temporary_images.glob("failure_*.jpg")):
+        archive_failure_images(temporary_images, archive / "previous_session")
+    orchestrator = build_orchestrator(results_csv)
+    if orchestrator.failure_monitor is None:
+        raise ValueError("Image series requires FAILURE_MONITOR_ENABLED=1")
+    source = orchestrator.failure_monitor.source
+    temporary_images = source.image_directory
+    results = []
+    for number in print_numbers:
+        destination = archive / str(number)
+        destination.mkdir(exist_ok=False)
+        for snapshot in temporary_images.glob("failure_*.jpg"):
+            snapshot.unlink()
+        cycle_arguments = argparse.Namespace(**vars(arguments))
+        cycle_arguments.gcode = arguments.gcode.with_name(
+            f"{arguments.gcode.stem}_{number:03d}{arguments.gcode.suffix}"
+        )
+        # Write a persistent copy as each score arrives, including on interruption.
+        source.archive_directory = destination
+        LOGGER.info("Starting print %s (series through %s); failure archive: %s",
+                    number, print_numbers.stop - 1, destination)
+        try:
+            request = build_single_cycle_request(cycle_arguments)
+            results.append(orchestrator.run_single_print_cycle(request))
+        finally:
+            # A copy failure propagates: never start another print or clear tmp.
+            archive_failure_images(temporary_images, destination)
+            source.archive_directory = None
+    return tuple(results)
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO,
@@ -456,6 +552,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parsed_arguments = parse_arguments(arguments)
 
     try:
+        if parsed_arguments.mode == "full" and (
+            parsed_arguments.repeat > 1 or parsed_arguments.failure_images_archive_dir
+            or parsed_arguments.start_print_number != 1
+        ):
+            results = run_full_series(parsed_arguments)
+            print(json.dumps({"completed_cycles": len(results),
+                              "results": [result.as_dict() for result in results]},
+                             indent=2, ensure_ascii=False))
+            return 0
         if parsed_arguments.mode == "experiment":
             results = run_experiment(parsed_arguments)
             print(
@@ -493,7 +598,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         else:
             result = orchestrator.run_single_print_cycle(request)
 
-    except (CycleExecutionError, RuntimeError, ValueError) as error:
+    except (CycleExecutionError, RuntimeError, ValueError, OSError) as error:
         LOGGER.error("%s", error)
         return 1
 

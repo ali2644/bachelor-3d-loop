@@ -181,6 +181,40 @@ class PrusaLinkService:
 
         return state.upper()
 
+    def get_current_job_id(self) -> int | None:
+        status = self.get_status()
+        job = status.get("job") if status else None
+        job_id = job.get("id") if isinstance(job, dict) else None
+        return job_id if type(job_id) is int and job_id >= 0 else None
+
+    def cancel_print_job(self, expected_job_id: int) -> bool:
+        """Cancel only the monitored job; never stop a replacement job.
+
+        PrusaLink: DELETE /api/v1/job/{id}. A 204 acknowledges the request,
+        it does not prove that the printer has physically stopped yet.
+        """
+        if type(expected_job_id) is not int or expected_job_id < 0:
+            raise ValueError("A valid monitored job ID is required")
+        status = self.get_status()
+        if not status:
+            return False
+        job = status.get("job")
+        printer = status.get("printer")
+        if (not isinstance(job, dict) or job.get("id") != expected_job_id
+                or not isinstance(printer, dict)
+                or printer.get("state") not in {"PRINTING", "PAUSED"}):
+            LOGGER.error("Refusing cancellation: monitored job is no longer active")
+            return False
+        try:
+            response = self.session.delete(
+                f"{self.base_url}/api/v1/job/{expected_job_id}",
+                timeout=self.request_timeout_seconds,
+            )
+        except requests.RequestException as error:
+            LOGGER.error("Cancellation outcome unknown: %s", error)
+            return False
+        return response.status_code == 204
+
     def wait_until_connected(
         self,
         retries: int = 20,

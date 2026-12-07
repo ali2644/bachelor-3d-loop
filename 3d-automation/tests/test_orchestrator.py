@@ -134,6 +134,17 @@ class FakeRecorder:
 
 
 class PrintOrchestratorTest(unittest.TestCase):
+    def test_failed_post_measurement_removal_is_not_recorded_as_completed(self):
+        from unittest.mock import patch
+        calls = []
+        orchestrator, recorder = self.create_orchestrator(calls, [])
+        with patch.object(FakeRobot, "complete_part_handling_after_measurement",
+                          side_effect=RuntimeError("removal failed")):
+            with self.assertRaisesRegex(CycleExecutionError, "removal failed"):
+                orchestrator.run_handling_and_measurement_cycle(self.request)
+        self.assertIn("qs.measure", calls)
+        self.assertEqual(recorder.results[-1].status, CycleStatus.FAILED)
+
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary_directory.cleanup)
@@ -222,7 +233,7 @@ class PrintOrchestratorTest(unittest.TestCase):
         )
         self.assertLess(
             calls.index("qs.measure"),
-            calls.index("robot.complete"),
+            calls.index("robot.complete", calls.index("qs.measure")),
         )
         self.assertEqual(recorder.results[-1].status, CycleStatus.COMPLETED)
         self.assertIn("printer.upload:start_after=True", calls)

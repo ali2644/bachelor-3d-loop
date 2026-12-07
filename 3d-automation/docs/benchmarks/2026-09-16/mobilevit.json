@@ -1,0 +1,33 @@
+{
+  "backend": "mobilevit",
+  "python": "3.13.5",
+  "platform": "Linux-6.18.34+rpt-rpi-2712-aarch64-with-glibc2.41",
+  "model": "fdm-failure-detector/models/mobilevit/masamsa_mobilevit_xxs",
+  "image_sha256": "866d1c6d5796c738ff58242dad819cf8fc7bf3bebf86d0c038248cec5a67d216",
+  "load_seconds": 4.631043733097613,
+  "samples": [
+    {
+      "score": 0.3204413843457442,
+      "seconds": 0.04683168279007077
+    },
+    {
+      "score": 0.3204413843457442,
+      "seconds": 0.040891510900110006
+    },
+    {
+      "score": 0.3204413843457442,
+      "seconds": 0.038522826973348856
+    },
+    {
+      "score": 0.3204413843457442,
+      "seconds": 0.038091233000159264
+    },
+    {
+      "score": 0.3204413843457442,
+      "seconds": 0.04039024794474244
+    }
+  ],
+  "warm_median_seconds": 0.03945653745904565,
+  "peak_rss_mib": 424.46875,
+  "status": "ok"
+}

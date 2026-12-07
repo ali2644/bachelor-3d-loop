@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 import tempfile
 import unittest
@@ -11,6 +12,21 @@ from printer.slicer_service import SlicerService
 
 
 class SlicerServiceTest(unittest.TestCase):
+    def test_slicer_environment_removes_snap_paths_without_changing_parent(self):
+        values = {
+            "GTK_PATH": "/snap/code/261/usr/lib/gtk-3.0",
+            "GIO_MODULE_DIR": "/home/user/snap/code/common/gio-modules",
+            "LD_LIBRARY_PATH": "/opt/custom/lib",
+            "DISPLAY": ":0",
+        }
+        with patch.dict(os.environ, values, clear=True):
+            environment = SlicerService.subprocess_environment()
+            self.assertNotIn("GTK_PATH", environment)
+            self.assertNotIn("GIO_MODULE_DIR", environment)
+            self.assertEqual(environment["LD_LIBRARY_PATH"], "/opt/custom/lib")
+            self.assertEqual(environment["DISPLAY"], ":0")
+            self.assertEqual(dict(os.environ), values)
+
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary_directory.cleanup)

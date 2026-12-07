@@ -2,6 +2,7 @@
   "schema_version": 1,
   "experiment_name": "surface_roughness_flexible_example",
   "total_runs": 12,
+  "repetitions_per_run": 1,
   "seed": 42,
   "objective": "Ra_um + 0.1 * print_time_minutes",
   "warm_start": {
@@ -19,13 +20,13 @@
   "parameters": [
     {
       "name": "top_solid_layers",
-      "lower": 3,
-      "upper": 7
+      "lower": 2,
+      "upper": 12
     },
     {
       "name": "print_speed",
-      "lower": 40,
-      "upper": 150
+      "lower": 30,
+      "upper": 120
     },
     {
       "name": "extrusion_width",
@@ -34,13 +35,13 @@
     },
     {
       "name": "extrusion_multiplier",
-      "lower": 0.8,
-      "upper": 1.4
+      "lower": 0.9,
+      "upper": 1.3
     },
     {
       "name": "temperature",
       "lower": 190,
-      "upper": 260
+      "upper": 240
     },
     {
       "name": "fan_speed",

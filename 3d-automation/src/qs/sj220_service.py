@@ -45,7 +45,7 @@ class SJ220Service:
         baudrate: int = 38400,
         read_timeout_seconds: float = 3.0,
         write_timeout_seconds: float = 3.0,
-        measurement_timeout_seconds: float = 15.0,
+        measurement_timeout_seconds: float = 20.0,
         measurement_start_timeout_seconds: float =5.0,
         poll_interval_seconds: float = 0.25,
         transient_retry_count: int = 5,

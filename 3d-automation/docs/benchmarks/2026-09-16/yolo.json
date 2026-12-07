@@ -1,0 +1,33 @@
+{
+  "backend": "yolo",
+  "python": "3.13.5",
+  "platform": "Linux-6.18.34+rpt-rpi-2712-aarch64-with-glibc2.41",
+  "model": "fdm-failure-detector/models/yolo/yolov11_3d_print_failure_detection.pt",
+  "image_sha256": "866d1c6d5796c738ff58242dad819cf8fc7bf3bebf86d0c038248cec5a67d216",
+  "load_seconds": 1.5372446668334305,
+  "samples": [
+    {
+      "score": 0.0,
+      "seconds": 1.6193280071020126
+    },
+    {
+      "score": 0.0,
+      "seconds": 0.29241019673645496
+    },
+    {
+      "score": 0.0,
+      "seconds": 0.2902532937005162
+    },
+    {
+      "score": 0.0,
+      "seconds": 0.2915791547857225
+    },
+    {
+      "score": 0.0,
+      "seconds": 0.29009781079366803
+    }
+  ],
+  "warm_median_seconds": 0.29091622424311936,
+  "peak_rss_mib": 440.203125,
+  "status": "ok"
+}

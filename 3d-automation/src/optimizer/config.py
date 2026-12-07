@@ -150,6 +150,7 @@ class OptimizerConfig:
     fixed_parameters: Mapping[str, int | float]
     paths: OptimizerPaths
     source_path: Path
+    repetitions_per_run: int = 1
 
     @property
     def variable_names(self) -> tuple[str, ...]:
@@ -157,7 +158,7 @@ class OptimizerConfig:
 
     @property
     def main_batch_size(self) -> int:
-        """Number of physical runs needed for one strategy update."""
+        """Number of parameter sets needed for one strategy update."""
         if self.strategy.name == "bayesian":
             return 1
         return self.warm_start.sample_count
@@ -183,6 +184,7 @@ class OptimizerConfig:
             "schema_version": self.schema_version,
             "experiment_name": self.experiment_name,
             "total_runs": self.total_runs,
+            "repetitions_per_run": self.repetitions_per_run,
             "seed": self.seed,
             "objective": self.objective,
             "warm_start": {
@@ -232,6 +234,7 @@ def load_optimizer_config(path: str | Path) -> OptimizerConfig:
             "schema_version",
             "experiment_name",
             "total_runs",
+            "repetitions_per_run",
             "seed",
             "objective",
             "warm_start",
@@ -311,6 +314,10 @@ def load_optimizer_config(path: str | Path) -> OptimizerConfig:
         fixed_parameters=MappingProxyType(dict(fixed_parameters)),
         paths=paths,
         source_path=source_path,
+        repetitions_per_run=_require_int(
+            {"repetitions_per_run": root.get("repetitions_per_run", 1)},
+            "repetitions_per_run", minimum=1,
+        ),
     )
 
 

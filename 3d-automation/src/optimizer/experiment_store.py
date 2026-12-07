@@ -203,9 +203,11 @@ class RunRecord:
     started_at: str | None
     finished_at: str | None
     updated_at: str
+    repetitions: tuple[Mapping[str, object], ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
+            "repetitions": [dict(sample) for sample in self.repetitions],
             "schema_version": self.schema_version,
             "run_number": self.run_number,
             "attempt_number": self.attempt_number,
@@ -315,6 +317,7 @@ class RunRecord:
             started_at=_optional_timestamp(value, "started_at"),
             finished_at=_optional_timestamp(value, "finished_at"),
             updated_at=_require_timestamp(value, "updated_at"),
+            repetitions=_parse_repetitions(value.get("repetitions", [])),
         )
         if record.schema_version != RUN_STATE_SCHEMA_VERSION:
             raise ExperimentStoreError(
@@ -618,6 +621,40 @@ class ExperimentStore:
             record,
             status="running",
             started_at=timestamp,
+            updated_at=timestamp,
+        )
+        self._write_run(updated)
+        self._reconcile_state()
+        return updated
+
+    def record_repetition(
+        self, run_number: int, *, ra_um: float, rz_um: float | None,
+        print_time_seconds: float | None, cycle_id: str | None,
+    ) -> RunRecord:
+        """Save each successful measurement before another physical cycle."""
+        record = self.load_run(run_number)
+        count = self.config_snapshot.get("repetitions_per_run", 1)
+        if record.status != "running" or len(record.repetitions) >= count:
+            raise ExperimentStoreError("Run cannot accept another repetition.")
+        timestamp = _utc_timestamp()
+        sample = MappingProxyType({
+            "repetition_number": len(record.repetitions) + 1,
+            "attempt_number": record.attempt_number,
+            "Ra_um": _finite_number(ra_um, "Ra_um"),
+            "Rz_um": _finite_optional_number(rz_um, "Rz_um"),
+            "print_time_seconds": _finite_optional_number(print_time_seconds, "print_time_seconds"),
+            "cycle_id": _clean_optional_text(cycle_id, "cycle_id"),
+            "finished_at": timestamp,
+        })
+        samples = (*record.repetitions, sample)
+        remaining = len(samples) < count
+        updated = replace(
+            record, repetitions=samples,
+            status="proposed" if remaining else "running",
+            attempt_number=record.attempt_number + int(remaining),
+            soft_failure_count=0 if remaining else record.soft_failure_count,
+            started_at=None if remaining else record.started_at,
+            proposed_at=timestamp if remaining else record.proposed_at,
             updated_at=timestamp,
         )
         self._write_run(updated)
@@ -1471,6 +1508,8 @@ class ExperimentStore:
 def _config_sha256(snapshot: Mapping[str, Any]) -> str:
     semantic_snapshot = dict(snapshot)
     semantic_snapshot.pop("source_path", None)
+    if semantic_snapshot.get("repetitions_per_run", 1) == 1:
+        semantic_snapshot.pop("repetitions_per_run", None)
     serialized = json.dumps(
         semantic_snapshot,
         ensure_ascii=False,
@@ -1673,3 +1712,24 @@ def _validate_timestamp(timestamp: str, label: str) -> None:
         ) from error
     if parsed.tzinfo is None:
         raise ExperimentStoreError(f"{label} must contain a timezone.")
+
+
+def _parse_repetitions(raw: object) -> tuple[Mapping[str, object], ...]:
+    if not isinstance(raw, list):
+        raise ExperimentStoreError("repetitions must be a list.")
+    samples = []
+    for index, item in enumerate(raw, 1):
+        value = _require_mapping(item, "repetition")
+        number = _require_int(value, "repetition_number", minimum=1)
+        if number != index:
+            raise ExperimentStoreError("Repetition numbers must be consecutive.")
+        samples.append(MappingProxyType({
+            "repetition_number": number,
+            "attempt_number": _require_int(value, "attempt_number", minimum=1),
+            "Ra_um": _finite_number(value.get("Ra_um"), "Ra_um"),
+            "Rz_um": _optional_number(value, "Rz_um"),
+            "print_time_seconds": _optional_number(value, "print_time_seconds"),
+            "cycle_id": _optional_text(value, "cycle_id"),
+            "finished_at": _require_timestamp(value, "finished_at"),
+        }))
+    return tuple(samples)

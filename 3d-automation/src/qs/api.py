@@ -23,6 +23,8 @@ from qs.sj220_exceptions import (
     SJ220TimeoutError,
 )
 from qs.sj220_service import SJ220Service
+from qs.gripper_api import router as gripper_router
+from qs.failure_api import router as failure_router
 
 
 LOGGER = logging.getLogger(__name__)
@@ -70,6 +72,8 @@ app = FastAPI(
     title="QS Station API",
     version="0.1.0",
 )
+app.include_router(gripper_router)
+app.include_router(failure_router)
 
 
 @app.get("/health")

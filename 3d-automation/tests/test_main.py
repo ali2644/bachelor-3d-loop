@@ -20,6 +20,104 @@ class FakeResult:
 
 
 class MainTest(unittest.TestCase):
+    def test_full_series_archives_each_print_before_starting_next(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            temporary = root / "data/tmp_failure_images"
+            temporary.mkdir(parents=True)
+            (temporary / "failure_previous.jpg").write_bytes(b"previous")
+            args = main_module.parse_arguments([
+                "--mode", "full", "--repeat", "2",
+                "--results-csv", str(root / "results.csv"),
+                "--failure-images-archive-dir", str(root / "archive"),
+                "--gcode", str(root / "test.gcode"),
+            ])
+            source = Mock(image_directory=temporary)
+            orchestrator = Mock()
+            orchestrator.failure_monitor.source = source
+            calls = []
+            def cycle(request):
+                number = len(calls) + 1
+                if number == 2:
+                    self.assertEqual((root / "archive/1/failure_1.jpg").read_bytes(), b"1")
+                    self.assertFalse((temporary / "failure_1.jpg").exists())
+                (temporary / f"failure_{number}.jpg").write_bytes(str(number).encode())
+                calls.append(request)
+                return FakeResult(str(number))
+            orchestrator.run_single_print_cycle.side_effect = cycle
+            def build(csv):
+                (temporary / "failure_previous.jpg").unlink()
+                return orchestrator
+            with patch.object(main_module, "PROJECT_DIR", root), patch.object(
+                main_module, "build_orchestrator", side_effect=build
+            ), patch.object(main_module, "build_single_cycle_request", side_effect=lambda a: a):
+                results = main_module.run_full_series(args)
+            self.assertEqual(len(results), 2)
+            self.assertEqual((root / "archive/previous_session/failure_previous.jpg").read_bytes(), b"previous")
+            self.assertEqual((root / "archive/2/failure_2.jpg").read_bytes(), b"2")
+            self.assertEqual([r.gcode.name for r in calls], ["test_001.gcode", "test_002.gcode"])
+
+    def test_series_archives_interrupted_print_and_stops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            temporary = root / "data/tmp_failure_images"
+            temporary.mkdir(parents=True)
+            args = main_module.parse_arguments([
+                "--mode", "full", "--repeat", "2",
+                "--results-csv", str(root / "results.csv"),
+                "--failure-images-archive-dir", str(root / "archive"),
+            ])
+            orchestrator = Mock()
+            orchestrator.failure_monitor.source.image_directory = temporary
+            def cycle(request):
+                (temporary / "failure_interrupted.jpg").write_bytes(b"image")
+                raise KeyboardInterrupt
+            orchestrator.run_single_print_cycle.side_effect = cycle
+            with patch.object(main_module, "PROJECT_DIR", root), patch.object(
+                main_module, "build_orchestrator", return_value=orchestrator
+            ), patch.object(main_module, "build_single_cycle_request", return_value=Mock()):
+                with self.assertRaises(KeyboardInterrupt):
+                    main_module.run_full_series(args)
+            self.assertEqual((root / "archive/1/failure_interrupted.jpg").read_bytes(), b"image")
+            self.assertFalse((root / "archive/2").exists())
+            orchestrator.run_single_print_cycle.assert_called_once()
+
+    def test_archive_never_overwrites_different_existing_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, destination = Path(directory)/"tmp", Path(directory)/"archive"
+            source.mkdir(); destination.mkdir()
+            (source/"failure_1.jpg").write_bytes(b"new")
+            (destination/"failure_1.jpg").write_bytes(b"old")
+            with self.assertRaisesRegex(RuntimeError, "collision"):
+                main_module.archive_failure_images(source, destination)
+            self.assertEqual((destination/"failure_1.jpg").read_bytes(), b"old")
+
+    def test_resume_keeps_print_one_and_uses_next_number(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            temporary = root / "data/tmp_failure_images"
+            temporary.mkdir(parents=True)
+            first = root / "archive/1"
+            first.mkdir(parents=True)
+            (first / "failure_old.jpg").write_bytes(b"first print")
+            args = main_module.parse_arguments([
+                "--mode", "full", "--repeat", "1", "--start-print-number", "2",
+                "--results-csv", str(root / "continuation.csv"),
+                "--failure-images-archive-dir", str(root / "archive"),
+            ])
+            orchestrator = Mock()
+            orchestrator.failure_monitor.source.image_directory = temporary
+            def cycle(request):
+                (temporary / "failure_new.jpg").write_bytes(b"second print")
+                return FakeResult("second")
+            orchestrator.run_single_print_cycle.side_effect = cycle
+            with patch.object(main_module, "PROJECT_DIR", root), patch.object(
+                main_module, "build_orchestrator", return_value=orchestrator
+            ), patch.object(main_module, "build_single_cycle_request", return_value=Mock()):
+                main_module.run_full_series(args)
+            self.assertEqual((first / "failure_old.jpg").read_bytes(), b"first print")
+            self.assertEqual((root / "archive/2/failure_new.jpg").read_bytes(), b"second print")
+
     def test_accepts_every_operating_mode_with_explicit_result_file(
         self,
     ) -> None:

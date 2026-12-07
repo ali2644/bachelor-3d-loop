@@ -1,0 +1,5 @@
+# Install in the Python environment running qs.api on the Raspberry Pi.
+fastapi>=0.115,<1
+pyserial>=3.5,<4
+uvicorn>=0.34,<1
+lgpio>=0.2.2,<0.3

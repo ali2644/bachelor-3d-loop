@@ -68,7 +68,7 @@ cd 3d-automation
 Vor jedem neuen Terminal:
 
 ```bash
-cd ~/Projects/bachelor-3d-loop
+cd ~/Dokumente/bachelor-3d-loop
 source .venv/bin/activate
 cd 3d-automation
 export PYTHONPATH="$PWD/src"
@@ -257,7 +257,7 @@ Ohne `--reuse-experiment-plan` wird ein neuer Plan erzeugt. Der vorherige Plan
 wird im Archivordner gesichert.
 
 ### 5.7 Unterbrochenen CSV-Versuchsplan fortsetzen
-
+ wenn bei start-cycle 20 eingegeben wird, startet der prozess mit dem 21 nummerierten Versuchsparametern der csv
 ```bash
 RESULTS_CSV="$(cat data/results/active_experiment_results.txt)"
 

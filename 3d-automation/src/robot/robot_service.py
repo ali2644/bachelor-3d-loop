@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import argparse
 import logging
 import time
 from contextlib import contextmanager
 from typing import Iterator
 
 from pyniryo import JointsPosition, NiryoRobot, NiryoRobotException
+from robot.gripper_client import GripperClient
 
 from robot.robot_positions import (
     HOME,
@@ -54,6 +56,7 @@ PRE_GRIP_SETTLING_TIME_SECONDS = 0.8
 FINAL_GRIP_MAX_TORQUE_PERCENT = 80
 FINAL_GRIP_HOLD_TORQUE_PERCENT = 75
 FINAL_GRIP_SETTLING_TIME_SECONDS = 0.5
+ACTIVE_GRIP_SETTLING_TIME_SECONDS = 1.5
 
 LOGGER = logging.getLogger(__name__)
 
@@ -68,7 +71,8 @@ EXPECTED_FINAL_PUSH_FAILURE_FRAGMENTS = (
 class RobotService:
     """Controls the fixed printer-to-quality-station handling sequence."""
 
-    def __init__(self, robot_ip: str = ROBOT_IP) -> None:
+    def __init__(self, robot_ip: str = ROBOT_IP, *, gripper: GripperClient | None = None) -> None:
+        self._gripper = gripper if gripper is not None else GripperClient()
         self._robot = NiryoRobot(robot_ip)
 
     def __enter__(self) -> "RobotService":
@@ -80,8 +84,8 @@ class RobotService:
     def initialize(self) -> None:
         LOGGER.info("Initializing Niryo robot.")
 
+        self._gripper.health()
         self._robot.calibrate_auto()
-        self._robot.update_tool()
         self._robot.clear_collision_detected()
         self._robot.set_arm_max_velocity(NORMAL_ARM_SPEED_PERCENT)
 
@@ -103,6 +107,7 @@ class RobotService:
             raise
 
         LOGGER.info("Robot connection check passed.")
+        self._gripper.health()
 
     def move_to(self, position: RobotPosition) -> None:
         """
@@ -128,16 +133,10 @@ class RobotService:
         hold_torque_percentage: int = 70,#30
         settling_time_seconds: float = 0.0,
     ) -> None:
-        LOGGER.info("Opening gripper.")
-
-        try:
-            self._robot.open_gripper(
-                max_torque_percentage=max_torque_percentage,
-                hold_torque_percentage=hold_torque_percentage,
-            )
-        except NiryoRobotException:
-            LOGGER.exception("Could not open the gripper.")
-            raise
+        # Keep the legacy torque arguments for existing sequence callers.
+        # A PWM position servo cannot apply Niryo torque percentages.
+        LOGGER.info("Opening Pi gripper at 1760 us; torque arguments do not apply.")
+        self._gripper.open()
 
         if settling_time_seconds > 0:
             time.sleep(settling_time_seconds)
@@ -149,20 +148,8 @@ class RobotService:
         hold_torque_percentage: int = 90,#80
         settling_time_seconds: float = 0.0,
     ) -> None:
-        LOGGER.info(
-            "Closing gripper with max torque %s%% and hold torque %s%%.",
-            max_torque_percentage,
-            hold_torque_percentage,
-        )
-
-        try:
-            self._robot.close_gripper(
-                max_torque_percentage=max_torque_percentage,
-                hold_torque_percentage=hold_torque_percentage,
-            )
-        except NiryoRobotException:
-            LOGGER.exception("Could not close the gripper.")
-            raise
+        LOGGER.info("Closing Pi gripper at 1500 us; torque arguments do not apply.")
+        self._gripper.close()
 
         if settling_time_seconds > 0:
             time.sleep(settling_time_seconds)
@@ -185,12 +172,7 @@ class RobotService:
     def grip_printed_part_securely(self) -> None:
         time.sleep(PICK_POSITION_SETTLING_TIME_SECONDS)
 
-        self.close_gripper(
-            max_torque_percentage=PRE_GRIP_MAX_TORQUE_PERCENT,
-            hold_torque_percentage=PRE_GRIP_HOLD_TORQUE_PERCENT,
-            settling_time_seconds=PRE_GRIP_SETTLING_TIME_SECONDS,
-        )
-
+        # One positional command replaces the original two torque stages.
         self.close_gripper(
             max_torque_percentage=FINAL_GRIP_MAX_TORQUE_PERCENT,
             hold_torque_percentage=FINAL_GRIP_HOLD_TORQUE_PERCENT,
@@ -214,17 +196,18 @@ class RobotService:
 
         self.move_to(PRINTER_PICK)
 
-        self.grip_printed_part_securely()
-
-        
-        self.move_to(PRINTER_BREAK_OFF_1)
-        self.move_to(PRINTER_BREAK_OFF)
-            
-        self.move_to(PRINTER_OUTSIDE)
-
-        self.move_to(TRANSFER_CLEARANCE)
-        self.move_to(QS_SAFE)
-        self.move_to(QS_PART_RELEASE)
+        time.sleep(PICK_POSITION_SETTLING_TIME_SECONDS)
+        with self._gripper.hold_closed():
+            # Let the jaws close under active PWM before loading the part.
+            time.sleep(ACTIVE_GRIP_SETTLING_TIME_SECONDS)
+            # Verify the GPIO transmitter 100stays active at every motion boundary.
+            for position in (
+                PRINTER_BREAK_OFF_1, PRINTER_BREAK_OFF, PRINTER_OUTSIDE,
+                TRANSFER_CLEARANCE, QS_SAFE, QS_PART_RELEASE,
+            ):
+                self._gripper.check_hold_active()
+                self.move_to(position)
+                self._gripper.check_hold_active()
 
         self.open_gripper(
             max_torque_percentage=100,
@@ -278,7 +261,9 @@ class RobotService:
             #self.move_to(QS_FINAL_PUSH_CONTACT)
             #self.move_to(QS_SAFE)
             #self.move_to(QS_SAFE_RECOVERY)
+            time.sleep(5)
             self.move_to(QS_RECOVERY)
+            
             self.move_to(QS_FINAL_PUSH_CONTACT)
             self.move_to(QS_RECOVERY_CLEAR_PART)
             self.move_to(QS_SAFE)
@@ -368,13 +353,14 @@ class RobotService:
         This method continues from QS_SAFE, operates the lift-lever end
         position, shifts the measured part and finally moves the robot home.
 
-        It must not be called if the measurement failed or if no valid
-        Ra and Rz values were returned. No gripper action is required.
+        Also used to prepare the station before printing. Close the gripper
+        before the first movement so the sequence starts with compact jaws.
         """
         LOGGER.info(
             "Measurement completed; continuing quality-station handling."
         )
 
+        self.close_gripper(settling_time_seconds=GRIPPER_SETTLING_TIME_SECONDS)
         self.move_to(QS_SAFE) # new
         # Complete the lift-lever movement.
         self.move_to(QS_LIFT_LEVER_APPROACH)
@@ -427,6 +413,14 @@ class RobotService:
     def get_current_joints(self) -> JointsPosition:
         return self._robot.get_joints()
 
+    def save_current_position(self, position: RobotPosition | str) -> None:
+        """Save the current joints in robot_positions.py for the next start."""
+        from robot.position_editor import save_joint_values
+
+        name = position.name if isinstance(position, RobotPosition) else position
+        save_joint_values(name, self.get_current_joints())
+        LOGGER.info("Saved %s in robot_positions.py. Restart to use new values.", name)
+
 
 def configure_logging() -> None:
     logging.basicConfig(
@@ -438,16 +432,32 @@ def configure_logging() -> None:
 def main() -> None:
     configure_logging()
 
-    with RobotService(ROBOT_IP) as robot_service:
+    parser = argparse.ArgumentParser(description="Read or save the current robot joints.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--save-position", metavar="NAME", help="Save current joints, e.g. PRINTER_PICK.")
+    mode.add_argument("--interactive", action="store_true", help="Browse positions with arrow keys; Enter saves current joints.")
+    parser.add_argument("--robot-ip", default=ROBOT_IP)
+    arguments = parser.parse_args()
+
+    with RobotService(arguments.robot_ip) as robot_service:
     #    robot_service.initialize()
     #    robot_service.prepare_part_for_measurement()
 
-        robot_service.open_gripper()
+    #    robot_service.open_gripper()
 
-        LOGGER.info(
-            "Current joints: %s",
-            robot_service.get_current_joints(),
-        )
+        # Alternatively, use a fixed name here:
+        # robot_service.save_current_position(PRINTER_PICK)
+        if arguments.interactive:
+            from robot.position_shell import run_position_shell
+
+            run_position_shell(robot_service)
+        elif arguments.save_position:
+            robot_service.save_current_position(arguments.save_position)
+        else:
+            LOGGER.info(
+                "Current joints: %s",
+                robot_service.get_current_joints(),
+            )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,15 @@
+# User service: ~/.config/systemd/user/failure-detector.service
+[Unit]
+Description=Side-camera print failure detector
+
+[Service]
+WorkingDirectory=%h/failure-monitor-test
+Environment=PYTHONPATH=%h/failure-monitor-test/src
+EnvironmentFile=%h/failure-monitor-test/failure.env
+ExecStart=%h/failure-monitor-test/.venv/bin/python -m uvicorn qs.failure_server:app --host 0.0.0.0 --port 8001 --workers 1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

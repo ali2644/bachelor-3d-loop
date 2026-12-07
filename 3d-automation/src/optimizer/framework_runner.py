@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from statistics import fmean
 import csv
 import json
 import logging
@@ -228,6 +229,19 @@ class FrameworkRunner:
         return self._prepare_main_strategy_run()
 
     def execute_next(
+        self, *, retry_failed: bool = False,
+        before_execute: Callable[[RunRecord], None] | None = None,
+    ) -> RunRecord | None:
+        """Finish one parameter set, including all configured repetitions."""
+        while True:
+            record = self._execute_repetition(
+                retry_failed=retry_failed, before_execute=before_execute,
+            )
+            if record is None or record.status == "completed":
+                return record
+            retry_failed = False
+
+    def _execute_repetition(
         self,
         *,
         retry_failed: bool = False,
@@ -237,7 +251,8 @@ class FrameworkRunner:
         proposed = self.prepare_next_run(retry_failed=retry_failed)
         if proposed is None:
             return None
-        if before_execute is not None:
+        already_measured = len(proposed.repetitions) == self.config.repetitions_per_run
+        if before_execute is not None and not already_measured:
             try:
                 before_execute(proposed)
             except RunExecutorError as error:
@@ -253,7 +268,15 @@ class FrameworkRunner:
                 ) from error
         started = self.store.mark_run_started(proposed.run_number)
         try:
-            result = self.executor.execute(started)
+            if already_measured:
+                sample = started.repetitions[-1]
+                result = ExecutionResult(
+                    ra_um=sample["Ra_um"], rz_um=sample["Rz_um"],
+                    print_time_seconds=sample["print_time_seconds"],
+                    cycle_id=sample["cycle_id"],
+                )
+            else:
+                result = self.executor.execute(started)
         except RunExecutorError as error:
             if error.retryable:
                 if not error.consumes_attempt:
@@ -313,6 +336,20 @@ class FrameworkRunner:
             result.print_time_seconds,
             "ExecutionResult.print_time_seconds",
         )
+        if not already_measured:
+            started = self.store.record_repetition(
+                started.run_number, ra_um=ra_um, rz_um=rz_um,
+                print_time_seconds=print_time_seconds, cycle_id=result.cycle_id,
+            )
+            if started.status == "proposed":
+                return started
+        def mean_metric(name: str) -> float | None:
+            values = [sample[name] for sample in started.repetitions]
+            return None if any(value is None for value in values) else fmean(values)
+
+        ra_um = mean_metric("Ra_um")
+        rz_um = mean_metric("Rz_um")
+        print_time_seconds = mean_metric("print_time_seconds")
         try:
             objective_value = evaluate_objective_expression(
                 self.config.objective,
@@ -409,6 +446,8 @@ class FrameworkRunner:
         fieldnames = [
             "run_number",
             "attempt_number",
+            "repetitions_requested",
+            "repetitions_completed",
             "strategy",
             "optimizer_iteration",
             "top_solid_layers",
@@ -446,6 +485,8 @@ class FrameworkRunner:
                         {
                             "run_number": record.run_number,
                             "attempt_number": record.attempt_number,
+                            "repetitions_requested": self.config.repetitions_per_run,
+                            "repetitions_completed": len(record.repetitions) or int(record.ra_um is not None),
                             "strategy": record.strategy,
                             "optimizer_iteration": (
                                 ""

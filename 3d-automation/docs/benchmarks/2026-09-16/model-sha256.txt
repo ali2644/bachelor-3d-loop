@@ -1,0 +1,2 @@
+6416a94903810842313614260ba6d6800edb284e4c080970cc395b917891debb  fdm-failure-detector/models/mobilevit/masamsa_mobilevit_xxs/model.onnx
+62280c0d45c743c288f4e5906bd8dec51ca13057253c6f4f14192709bf094815  fdm-failure-detector/models/yolo/yolov11_3d_print_failure_detection.pt

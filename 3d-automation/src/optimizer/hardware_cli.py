@@ -73,7 +73,8 @@ def parse_arguments(
         default=1,
         help=(
             "Maximum completed parameter sets in this process (default: 1). "
-            "An automatic retry may add one physical cycle."
+            "Each set executes repetitions_per_run successful cycles; "
+            "failure retries may add physical cycles."
         ),
     )
     parser.add_argument(
@@ -291,16 +292,19 @@ def run_hardware_command(
             completed = runner.run(
                 max_runs=arguments.max_runs,
                 retry_failed=arguments.retry_failed,
+                before_execute=lambda run: _ensure_preflight_receipt(store, executor, run),
             )
         return {
             "mode": "optimizer_hardware",
             "experiment_directory": str(store.directory),
+            "repetitions_per_run": config.repetitions_per_run,
             "completed_in_this_call": len(completed),
             "completed_total": store.state.completed_runs,
             "last_completed_result": (
                 None
                 if not completed
                 else {
+                    "repetitions_completed": len(completed[-1].repetitions),
                     "run_number": completed[-1].run_number,
                     "attempt_number": completed[-1].attempt_number,
                     "objective_value": completed[-1].objective_value,

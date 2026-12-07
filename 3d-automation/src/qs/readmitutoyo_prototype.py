@@ -7,7 +7,7 @@ import serial
 
 SERIAL_PORT = "/dev/ttyUSB0"
 BAUD_RATE = 38400
-MEASUREMENT_TIMEOUT_SECONDS = 60
+MEASUREMENT_TIMEOUT_SECONDS = 10
 
 
 ERROR_MESSAGES = {
@@ -271,7 +271,7 @@ def parse_result_payload(
         unit=unit,
         raw_value=raw_value,
     )
-RESULT_TIMEOUT_SECONDS = 10
+RESULT_TIMEOUT_SECONDS = 5
 RESULT_RETRY_INTERVAL_SECONDS = 0.25
 
 

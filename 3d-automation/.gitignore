@@ -17,3 +17,5 @@ data/optimization_runs/
 # Local hardware configurations contain machine-specific absolute paths.
 config/optimizer_config.hardware*.json
 local_archive/
+data/tmp_failure_images/
+data/failure_image_runs/

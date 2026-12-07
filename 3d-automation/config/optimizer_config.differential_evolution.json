@@ -2,6 +2,7 @@
   "schema_version": 1,
   "experiment_name": "NAME_EINTRAGEN",
   "total_runs": 100,
+  "repetitions_per_run": 1,
   "seed": 42,
   "objective": "Ra_um",
   "warm_start": {
@@ -12,33 +13,33 @@
   "parameters": [
     {
       "name": "top_solid_layers",
-      "lower": 3,
-      "upper": 7
+      "lower": 2,
+      "upper": 12
     },
     {
       "name": "print_speed",
-      "lower": 50,
-      "upper": 90
+      "lower": 30,
+      "upper": 120
     },
     {
       "name": "extrusion_width",
-      "lower": 0.38,
-      "upper": 0.5
+      "lower": 0.3,
+      "upper": 0.6
     },
     {
       "name": "extrusion_multiplier",
-      "lower": 1.05,
-      "upper": 1.2
+      "lower": 0.9,
+      "upper": 1.3
     },
     {
       "name": "temperature",
-      "lower": 215,
-      "upper": 235
+      "lower": 190,
+      "upper": 240
     },
     {
       "name": "fan_speed",
-      "lower": 30,
-      "upper": 80
+      "lower": 0,
+      "upper": 100
     }
   ],
   "fixed_parameters": {},
